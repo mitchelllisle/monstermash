@@ -19,6 +19,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from monstermash.crypt import Crypt
 from monstermash.keys import default_config_manager, resolve_decrypt_key, resolve_encrypt_keys
+from monstermash.pq import DEFAULT_SUITE, PQCrypt, is_pq_key
 from monstermash.utils.file import NEW_LINE_EXPR
 
 try:
@@ -68,19 +69,23 @@ def _require_profile(profile: Optional[str]) -> str:
 
 
 @mcp.tool()
-def generate_keypair(profile: str) -> dict:
-    """Generate a new Monstermash (NaCl/Curve25519) keypair and store it under a profile.
+def generate_keypair(profile: str, suite: str = DEFAULT_SUITE) -> dict:
+    """Generate a new Monstermash keypair and store it under a profile.
+
+    Defaults to a hybrid post-quantum keypair (``pq768``: ML-KEM-768 + X25519). Pass ``pq1024``
+    for ML-KEM-1024 + P-384, or ``legacy`` for the original NaCl/Curve25519 keys.
 
     The private key is written to the local config file and never returned, so it never enters the
     model's context. Use the returned public key to receive encrypted messages.
 
     Args:
         profile (str): The profile name to create or overwrite with the new keypair.
+        suite (str): ``pq768`` (default), ``pq1024`` or ``legacy``.
 
     Returns:
-        dict: A mapping with the ``profile`` name and the hex-encoded ``public_key``.
+        dict: A mapping with the ``profile`` name and the ``public_key``.
     """
-    keys = Crypt.generate()
+    keys = Crypt.generate() if suite == 'legacy' else PQCrypt.generate(suite)
     config_manager = default_config_manager()
     config = config_manager.read()
     config[profile] = {
@@ -117,9 +122,9 @@ def encrypt(
     """
     profile = _require_profile(profile)
     private_key, public_key = resolve_encrypt_keys(default_config_manager(), profile, None, public_key, recipient)
-    crypt = Crypt(private_key.encode())
-    encrypted = crypt.encrypt(data.encode(), public_key.encode())
-    return encrypted.decode()
+    if is_pq_key(public_key):
+        return PQCrypt.encrypt(data.encode(), public_key).decode()
+    return Crypt(private_key.encode()).encrypt(data.encode(), public_key.encode()).decode()
 
 
 @mcp.tool()
@@ -139,9 +144,10 @@ def decrypt(data: str, profile: Optional[str] = None) -> str:
     """
     profile = _require_profile(profile)
     private_key = resolve_decrypt_key(default_config_manager(), profile, None)
-    crypt = Crypt(private_key.encode())
-    decrypted = crypt.decrypt(NEW_LINE_EXPR.sub('', data).encode())
-    return decrypted.decode()
+    ciphertext = NEW_LINE_EXPR.sub('', data).encode()
+    if is_pq_key(private_key):
+        return PQCrypt.decrypt(ciphertext, private_key).decode()
+    return Crypt(private_key.encode()).decrypt(ciphertext).decode()
 
 
 @mcp.tool()

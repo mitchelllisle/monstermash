@@ -138,6 +138,11 @@ Decision: On the MCP surface, secret material stays server-side. `encrypt`/`decr
 Consequences: Mirrors `ssh-agent` — the model orchestrates by reference, the daemon holds the secret. The Python library API keeps explicit-key parameters; only the MCP boundary is restricted.
 Constraints (privacy/security): No private key should ever cross the model boundary.
 
+**Decision: Hybrid post-quantum envelope (v2)**
+Context: v1 relies solely on X25519, which a quantum computer breaks and which late-2026 government advisories hint may be weaker than assumed. Ciphertext can be harvested now and decrypted later.
+Decision: Add `monstermash.pq` — HPKE (RFC 9180) with a hybrid KEM from `pyca/cryptography`: `pq768` (ML-KEM-768 + X25519, ChaCha20-Poly1305, default) and `pq1024` (ML-KEM-1024 + P-384, AES-256-GCM). Keys are self-describing (`<suite>:<hex>`); the envelope carries `MM || version || suite_id` bound into HPKE `info`. New keys default to `pq768`; v1 keys and ciphertexts keep working.
+Consequences: Still no owned primitives. Messages stay secret unless both ML-KEM and the classical curve fall. v2 is anonymous (no sender key) — v1 never verified the embedded sender key, so nothing real is lost; add ML-DSA signing if sender authentication is required. Keys/ciphertexts grow by ~1–1.7 KB (hex doubles that).
+
 ## Goals & Success Criteria
 
 What "good" looks like:

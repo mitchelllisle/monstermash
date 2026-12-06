@@ -6,6 +6,7 @@ from monstermash.config import Config
 from monstermash.crypt import Crypt
 from monstermash.keys import resolve_decrypt_key, resolve_encrypt_keys
 from monstermash.parser import ConfigManager
+from monstermash.pq import DEFAULT_SUITE, SUITES, PQCrypt, is_pq_key
 from monstermash.utils.file import NEW_LINE_EXPR, read_text
 
 
@@ -17,8 +18,15 @@ def mash(ctx):
 
 
 @mash.command()
-def generate():
-    keys = Crypt.generate()
+@click.option(
+    '--suite',
+    type=click.Choice([*SUITES, 'legacy']),
+    default=DEFAULT_SUITE,
+    show_default=True,
+    help='Key type: hybrid post-quantum (pq768, pq1024) or legacy NaCl/X25519.',
+)
+def generate(suite: str):
+    keys = Crypt.generate() if suite == 'legacy' else PQCrypt.generate(suite)
 
     click.echo('-----------------')
     click.echo('Private Key (keep it secret, keep it safe)')
@@ -62,15 +70,16 @@ def encrypt(
 ):
     private_key, public_key = resolve_encrypt_keys(config_manager, profile, private_key, public_key)
 
-    crypt = Crypt(private_key.encode())
-
     if file is not None:
         data = read_text(file)
 
     if data is None:
         raise ValueError('you must specify either --file or --data')
 
-    encrypted = crypt.encrypt(data.encode(), public_key.encode())
+    if is_pq_key(public_key):
+        encrypted = PQCrypt.encrypt(data.encode(), public_key)
+    else:
+        encrypted = Crypt(private_key.encode()).encrypt(data.encode(), public_key.encode())
     click.echo(encrypted)
 
 
@@ -89,15 +98,17 @@ def decrypt(
 ):
     private_key = resolve_decrypt_key(config_manager, profile, private_key)
 
-    crypt = Crypt(private_key.encode())
-
     if file is not None:
         data = read_text(file)
 
     if data is None:
         raise ValueError('you must specify either --file or --data')
 
-    decrypted = crypt.decrypt(NEW_LINE_EXPR.sub('', data).encode())
+    ciphertext = NEW_LINE_EXPR.sub('', data).encode()
+    if is_pq_key(private_key):
+        decrypted = PQCrypt.decrypt(ciphertext, private_key)
+    else:
+        decrypted = Crypt(private_key.encode()).decrypt(ciphertext)
     click.echo(decrypted)
 
 
