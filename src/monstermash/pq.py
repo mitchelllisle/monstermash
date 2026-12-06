@@ -154,7 +154,8 @@ def _parse_key(key: Union[str, bytes], private: bool) -> Tuple[_Suite, bytes]:
         suite.mlkem_seed_len + suite.classical_priv_len if private else suite.mlkem_pub_len + suite.classical_pub_len
     )
     if len(raw) != expected:
-        raise ValueError(f'{name} {'private' if private else 'public'} key must be {expected} bytes, got {len(raw)}')
+        key_kind = "private" if private else "public"
+        raise ValueError(f"{name} {key_kind} key must be {expected} bytes, got {len(raw)}")
     return suite, raw
 
 
