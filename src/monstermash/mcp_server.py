@@ -112,7 +112,7 @@ def encrypt(
 
     Args:
         data (str): The plaintext to encrypt.
-        public_key (Optional[str]): Hex-encoded recipient public key. Defaults to the profile's.
+        public_key (Optional[str]): Recipient public key (self-describing: 'pq768:<hex>' for post-quantum keys, or a legacy hex-encoded key). Defaults to the profile's own public key.
         profile (Optional[str]): Profile to source the sender key from. Falls back to the configured
             default profile.
         recipient (Optional[str]): Name of a stored profile/contact whose public key is the recipient.

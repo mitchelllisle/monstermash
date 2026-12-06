@@ -112,7 +112,8 @@ def is_pq_key(key: Union[str, bytes]) -> bool:
         bool: True if the key prefix matches a known suite name.
     """
     text = key.decode() if isinstance(key, bytes) else key
-    return text.split(":", 1)[0] in SUITES
+    name, sep, body = text.strip().partition(":")
+    return name in SUITES and bool(sep) and bool(body)
 
 
 def _parse_key(key: Union[str, bytes], private: bool) -> Tuple["_Suite", bytes]:
@@ -154,6 +155,8 @@ class PQCrypt:
         Returns:
             KeyPair: A KeyPair with the private key as a SecretStr and a shareable public key string.
         """
+        if suite not in SUITES:
+            raise ValueError(f"unknown suite {suite!r}; choose one of {sorted(SUITES)}")
         selected_suite = SUITES[suite]
         private_bytes, public_bytes = selected_suite.generate()
         return KeyPair(

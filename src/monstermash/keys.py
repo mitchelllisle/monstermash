@@ -26,7 +26,7 @@ def read_profile(config_manager: ConfigManager, profile: str) -> ProfileConfig:
     try:
         return ProfileConfig.model_validate(dict(config[profile]))
     except ValidationError as exc:
-        raise ValueError(f"profile '{profile}' is missing a public_key") from exc
+        raise ValueError(f"profile '{profile}' has invalid configuration: {exc}") from exc
 
 
 def default_config_manager() -> ConfigManager:
