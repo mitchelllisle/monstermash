@@ -1,38 +1,3 @@
-"""Post-quantum (hybrid) encryption for Monstermash — the "v2" Mashed Envelope.
-
-Why this exists
----------------
-The original ``Crypt`` class uses NaCl ``Box``: X25519 key agreement + XSalsa20-Poly1305. The
-symmetric half is fine, but X25519 is broken by a large quantum computer (Shor) and is the class of
-256-bit elliptic curve that late-2026 advisories suggest may be weaker than assumed. Anything
-encrypted today can be recorded and decrypted later ("harvest now, decrypt later").
-
-This module replaces the key agreement with **HPKE (RFC 9180) using a hybrid KEM**, so a message
-stays secret unless *both* the post-quantum and the classical component are broken. Like the rest
-of Monstermash it owns **no primitives**: HPKE, ML-KEM (FIPS 203), X25519/P-384, HKDF and the AEADs
-all come from ``pyca/cryptography`` (OpenSSL-backed), which is already a dependency.
-
-Suites
-------
-``pq768``  (default)  ML-KEM-768 + X25519, HKDF-SHA256, ChaCha20-Poly1305 — the hybrid browsers
-                      and Cloudflare use; ~1.1 KB per-message overhead.
-``pq1024``            ML-KEM-1024 + P-384, HKDF-SHA384, AES-256-GCM — CNSA 2.0-aligned "high"
-                      profile that avoids 256-bit curves entirely; ~1.7 KB overhead.
-
-Formats
--------
-Keys are self-describing strings: ``<suite>:<hex>``.
-  * private: ML-KEM 64-byte seed || classical private scalar
-  * public:  ML-KEM encapsulation key || classical public key
-Ciphertext (v2 envelope), hex-encoded: ``b"MM" || 0x02 || suite_id || HPKE(enc || ct || tag)``.
-The 4-byte header is bound into HPKE's ``info`` so it cannot be swapped.
-
-Unlike the v1 envelope, v2 is *anonymous* (like ``crypto_box_seal``): no sender private key is used
-and none travels in the ciphertext. v1 never actually authenticated the sender either — ``decrypt``
-trusts whatever public key is prepended — so no real guarantee is lost. If sender authentication is
-needed, add an ML-DSA signature over the envelope.
-"""
-
 from dataclasses import dataclass
 from typing import Callable, Dict, Tuple, Union
 
@@ -42,10 +7,10 @@ from pydantic import SecretStr
 
 from monstermash.datamodels import KeyPair
 
-MAGIC = b'MM'
+MAGIC = b"MM"
 VERSION = 2
 HEADER_LEN = 4
-INFO_PREFIX = b'monstermash/v2'
+INFO_PREFIX = b"monstermash/v2"
 
 PrivateKey = Union[hpke.MLKEM768X25519PrivateKey, hpke.MLKEM1024P384PrivateKey]
 PublicKey = Union[hpke.MLKEM768X25519PublicKey, hpke.MLKEM1024P384PublicKey]
@@ -66,88 +31,95 @@ class _Suite:
 
 
 def _gen_768() -> Tuple[bytes, bytes]:
-    m = mlkem.MLKEM768PrivateKey.generate()
-    x = x25519.X25519PrivateKey.generate()
-    priv = m.private_bytes_raw() + x.private_bytes_raw()
-    pub = m.public_key().public_bytes_raw() + x.public_key().public_bytes_raw()
-    return priv, pub
+    mlkem_key = mlkem.MLKEM768PrivateKey.generate()
+    x25519_key = x25519.X25519PrivateKey.generate()
+    private_key = mlkem_key.private_bytes_raw() + x25519_key.private_bytes_raw()
+    public_key = mlkem_key.public_key().public_bytes_raw() + x25519_key.public_key().public_bytes_raw()
+    return private_key, public_key
 
 
 def _load_priv_768(raw: bytes) -> PrivateKey:
-    m = mlkem.MLKEM768PrivateKey.from_seed_bytes(raw[:64])
-    x = x25519.X25519PrivateKey.from_private_bytes(raw[64:])
-    return hpke.MLKEM768X25519PrivateKey(m, x)
+    mlkem_key = mlkem.MLKEM768PrivateKey.from_seed_bytes(raw[:64])
+    x25519_key = x25519.X25519PrivateKey.from_private_bytes(raw[64:])
+    return hpke.MLKEM768X25519PrivateKey(mlkem_key, x25519_key)
 
 
 def _load_pub_768(raw: bytes) -> PublicKey:
-    m = mlkem.MLKEM768PublicKey.from_public_bytes(raw[:1184])
-    x = x25519.X25519PublicKey.from_public_bytes(raw[1184:])
-    return hpke.MLKEM768X25519PublicKey(m, x)
+    mlkem_key = mlkem.MLKEM768PublicKey.from_public_bytes(raw[:1184])
+    x25519_key = x25519.X25519PublicKey.from_public_bytes(raw[1184:])
+    return hpke.MLKEM768X25519PublicKey(mlkem_key, x25519_key)
 
 
 def _gen_1024() -> Tuple[bytes, bytes]:
-    m = mlkem.MLKEM1024PrivateKey.generate()
-    p = ec.generate_private_key(ec.SECP384R1())
-    priv = m.private_bytes_raw() + p.private_numbers().private_value.to_bytes(48, 'big')
-    pub = m.public_key().public_bytes_raw() + p.public_key().public_bytes(
+    mlkem_key = mlkem.MLKEM1024PrivateKey.generate()
+    p384_key = ec.generate_private_key(ec.SECP384R1())
+    private_key = mlkem_key.private_bytes_raw() + p384_key.private_numbers().private_value.to_bytes(48, "big")
+    public_key = mlkem_key.public_key().public_bytes_raw() + p384_key.public_key().public_bytes(
         serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
     )
-    return priv, pub
+    return private_key, public_key
 
 
 def _load_priv_1024(raw: bytes) -> PrivateKey:
-    m = mlkem.MLKEM1024PrivateKey.from_seed_bytes(raw[:64])
-    p = ec.derive_private_key(int.from_bytes(raw[64:], 'big'), ec.SECP384R1())
-    return hpke.MLKEM1024P384PrivateKey(m, p)
+    mlkem_key = mlkem.MLKEM1024PrivateKey.from_seed_bytes(raw[:64])
+    p384_key = ec.derive_private_key(int.from_bytes(raw[64:], "big"), ec.SECP384R1())
+    return hpke.MLKEM1024P384PrivateKey(mlkem_key, p384_key)
 
 
 def _load_pub_1024(raw: bytes) -> PublicKey:
-    m = mlkem.MLKEM1024PublicKey.from_public_bytes(raw[:1568])
-    p = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), raw[1568:])
-    return hpke.MLKEM1024P384PublicKey(m, p)
+    mlkem_key = mlkem.MLKEM1024PublicKey.from_public_bytes(raw[:1568])
+    p384_key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), raw[1568:])
+    return hpke.MLKEM1024P384PublicKey(mlkem_key, p384_key)
 
 
 SUITES: Dict[str, _Suite] = {
-    'pq768': _Suite(
-        'pq768',
-        1,
-        hpke.Suite(hpke.KEM.MLKEM768_X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.CHACHA20_POLY1305),
-        64,
-        1184,
-        32,
-        32,
-        _gen_768,
-        _load_priv_768,
-        _load_pub_768,
+    "pq768": _Suite(
+        name="pq768",
+        suite_id=1,
+        hpke_suite=hpke.Suite(hpke.KEM.MLKEM768_X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.CHACHA20_POLY1305),
+        mlkem_seed_len=64,
+        mlkem_pub_len=1184,
+        classical_priv_len=32,
+        classical_pub_len=32,
+        generate=_gen_768,
+        load_private=_load_priv_768,
+        load_public=_load_pub_768,
     ),
-    'pq1024': _Suite(
-        'pq1024',
-        2,
-        hpke.Suite(hpke.KEM.MLKEM1024_P384, hpke.KDF.HKDF_SHA384, hpke.AEAD.AES_256_GCM),
-        64,
-        1568,
-        48,
-        97,
-        _gen_1024,
-        _load_priv_1024,
-        _load_pub_1024,
+    "pq1024": _Suite(
+        name="pq1024",
+        suite_id=2,
+        hpke_suite=hpke.Suite(hpke.KEM.MLKEM1024_P384, hpke.KDF.HKDF_SHA384, hpke.AEAD.AES_256_GCM),
+        mlkem_seed_len=64,
+        mlkem_pub_len=1568,
+        classical_priv_len=48,
+        classical_pub_len=97,
+        generate=_gen_1024,
+        load_private=_load_priv_1024,
+        load_public=_load_pub_1024,
     ),
 }
-DEFAULT_SUITE = 'pq768'
-_BY_ID = {s.suite_id: s for s in SUITES.values()}
+DEFAULT_SUITE = "pq768"
+_BY_ID = {suite.suite_id: suite for suite in SUITES.values()}
 
 
 def is_pq_key(key: Union[str, bytes]) -> bool:
-    """Return True if ``key`` is a v2 (post-quantum) key string such as ``pq768:...``."""
+    """Return True if the key string is a v2 post-quantum key (e.g. 'pq768:...').
+
+    Args:
+        key (Union[str, bytes]): The key to inspect.
+
+    Returns:
+        bool: True if the key prefix matches a known suite name.
+    """
     text = key.decode() if isinstance(key, bytes) else key
-    return text.split(':', 1)[0] in SUITES
+    return text.split(":", 1)[0] in SUITES
 
 
-def _parse_key(key: Union[str, bytes], private: bool) -> Tuple[_Suite, bytes]:
+def _parse_key(key: Union[str, bytes], private: bool) -> Tuple["_Suite", bytes]:
     text = (key.decode() if isinstance(key, bytes) else key).strip()
-    name, _, body = text.partition(':')
+    name, _, body = text.partition(":")
     if name not in SUITES or not body:
-        raise ValueError(f'not a post-quantum key (expected one of {sorted(SUITES)}:<hex>)')
+        raise ValueError(f"not a post-quantum key (expected one of {sorted(SUITES)}:<hex>)")
     suite = SUITES[name]
     raw = bytes.fromhex(body)
     expected = (
@@ -160,31 +132,72 @@ def _parse_key(key: Union[str, bytes], private: bool) -> Tuple[_Suite, bytes]:
 
 
 class PQCrypt:
-    """Hybrid post-quantum counterpart to :class:`monstermash.crypt.Crypt`."""
+    """
+    Hybrid post-quantum counterpart to Crypt, using HPKE (RFC 9180) with a hybrid KEM.
 
-    @staticmethod
-    def generate(suite: str = DEFAULT_SUITE) -> KeyPair:
-        """Generate a hybrid keypair for ``suite`` (``pq768`` or ``pq1024``)."""
-        s = SUITES[suite]
-        priv, pub = s.generate()
-        return KeyPair(private_key=SecretStr(f'{s.name}:{priv.hex()}'), public_key=f'{s.name}:{pub.hex()}')
+    Supports two suites:
+        pq768: ML-KEM-768 + X25519, ChaCha20-Poly1305. Default; same hybrid as Chrome and Cloudflare.
+        pq1024: ML-KEM-1024 + P-384, AES-256-GCM. Avoids 256-bit curves; use for long-lived data.
 
-    @staticmethod
-    def encrypt(message: bytes, public_key: Union[str, bytes]) -> bytes:
-        """Encrypt ``message`` to a recipient's v2 public key. Returns a hex-encoded v2 envelope."""
+    Keys are self-describing strings (e.g. 'pq768:<hex>'). The v2 ciphertext envelope carries a
+    4-byte header bound into HPKE info so the suite and version cannot be silently swapped.
+    """
+
+    @classmethod
+    def generate(cls, suite: str = DEFAULT_SUITE) -> KeyPair:
+        """
+        Generate a new hybrid post-quantum keypair.
+
+        Args:
+            suite (str): Suite name — 'pq768' (default) or 'pq1024'.
+
+        Returns:
+            KeyPair: A KeyPair with the private key as a SecretStr and a shareable public key string.
+        """
+        selected_suite = SUITES[suite]
+        private_bytes, public_bytes = selected_suite.generate()
+        return KeyPair(
+            private_key=SecretStr(f"{selected_suite.name}:{private_bytes.hex()}"),
+            public_key=f"{selected_suite.name}:{public_bytes.hex()}",
+        )
+
+    @classmethod
+    def encrypt(cls, message: bytes, public_key: Union[str, bytes]) -> bytes:
+        """
+        Encrypt a message to a recipient's v2 public key.
+
+        Args:
+            message (bytes): The plaintext to encrypt.
+            public_key (Union[str, bytes]): The recipient's self-describing public key string.
+
+        Returns:
+            bytes: Hex-encoded v2 envelope (MM || version || suite_id || HPKE output).
+        """
         suite, raw = _parse_key(public_key, private=False)
         header = MAGIC + bytes([VERSION, suite.suite_id])
-        ct = suite.hpke_suite.encrypt(message, suite.load_public(raw), info=INFO_PREFIX + header)
-        return (header + ct).hex().encode()
+        ciphertext = suite.hpke_suite.encrypt(message, suite.load_public(raw), info=INFO_PREFIX + header)
+        return (header + ciphertext).hex().encode()
 
-    @staticmethod
-    def decrypt(message: bytes, private_key: Union[str, bytes]) -> bytes:
-        """Decrypt a hex-encoded v2 envelope. Raises on tampering, wrong key or suite mismatch."""
+    @classmethod
+    def decrypt(cls, message: bytes, private_key: Union[str, bytes]) -> bytes:
+        """
+        Decrypt a hex-encoded v2 envelope.
+
+        Raises on authentication failure (tampered ciphertext or wrong key) and on suite mismatch
+        between the envelope header and the supplied private key.
+
+        Args:
+            message (bytes): The hex-encoded v2 envelope to decrypt.
+            private_key (Union[str, bytes]): The recipient's self-describing private key string.
+
+        Returns:
+            bytes: The decrypted plaintext.
+        """
         suite, raw = _parse_key(private_key, private=True)
         data = bytes.fromhex(message.decode() if isinstance(message, bytes) else message)
-        header, ct = data[:HEADER_LEN], data[HEADER_LEN:]
+        header, ciphertext = data[:HEADER_LEN], data[HEADER_LEN:]
         if header[:2] != MAGIC or len(header) != HEADER_LEN or header[2] != VERSION:
-            raise ValueError('not a Monstermash v2 envelope')
+            raise ValueError("not a Monstermash v2 envelope")
         if _BY_ID.get(header[3]) is not suite:
-            raise ValueError(f'envelope suite does not match the {suite.name} key')
-        return suite.hpke_suite.decrypt(ct, suite.load_private(raw), info=INFO_PREFIX + header)
+            raise ValueError(f"envelope suite does not match the {suite.name} key")
+        return suite.hpke_suite.decrypt(ciphertext, suite.load_private(raw), info=INFO_PREFIX + header)
